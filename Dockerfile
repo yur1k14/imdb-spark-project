@@ -1,5 +1,5 @@
 # Використовуємо офіційний стабільний образ Python
-FROM python:3.11-slim-bullseye
+FROM python:3.11-slim-bookworm
 
 # Встановлюємо OpenJDK 17 безпосередньо через менеджер пакетів Debian
 RUN apt-get update && \
@@ -7,8 +7,8 @@ RUN apt-get update && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
-# Встановлюємо PySpark тієї версії, яку ви тестували локально
-RUN pip install --no-cache-dir pyspark==4.1.1
+# Встановлюємо PySpark тієї версії, яку ви тестували локально, та numpy (потрібен pyspark.ml)
+RUN pip install --no-cache-dir pyspark==4.1.1 numpy
 
 # Встановлюємо робочу директорію
 WORKDIR /app

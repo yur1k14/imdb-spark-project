@@ -1,0 +1,14 @@
+services:
+  app:
+    build: .
+    volumes:
+      - ./data:/app/data
+      - ./results:/app/results
+    command: ["python", "main.py"]
+
+  ml-analysis:
+    build: .
+    volumes:
+      - ./data:/app/data
+      - ./results:/app/results
+    command: ["python", "-m", "ml.run_analysis"]
