@@ -6,6 +6,7 @@ from extract import title_basics_df, title_ratings_df
 
 RATING_THRESHOLD = 7.0
 MIN_VOTES = 1000
+NUMERIC_FEATURES = ["startYear", "runtimeMinutes", "log_num_votes"]
 
 
 def build_modeling_dataset(min_votes=MIN_VOTES):
@@ -39,7 +40,7 @@ def build_preprocessing_pipeline():
     )
 
     numeric_assembler = VectorAssembler(
-        inputCols=["startYear", "runtimeMinutes", "log_num_votes"],
+        inputCols=NUMERIC_FEATURES,
         outputCol="numericFeatures"
     )
     scaler = StandardScaler(inputCol="numericFeatures", outputCol="scaledNumericFeatures")

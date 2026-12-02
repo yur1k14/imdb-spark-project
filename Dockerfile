@@ -7,8 +7,8 @@ RUN apt-get update && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
-# Встановлюємо PySpark тієї версії, яку ви тестували локально, та numpy (потрібен pyspark.ml)
-RUN pip install --no-cache-dir pyspark==4.1.1 numpy
+# Встановлюємо PySpark тієї версії, яку ви тестували локально, numpy (потрібен pyspark.ml) та matplotlib (графіки)
+RUN pip install --no-cache-dir pyspark==4.1.1 numpy matplotlib
 
 # Встановлюємо робочу директорію
 WORKDIR /app
