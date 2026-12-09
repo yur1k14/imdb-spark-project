@@ -10,7 +10,9 @@ from matplotlib.colors import LinearSegmentedColormap
 from pyspark.ml.functions import vector_to_array
 from pyspark.sql.functions import col, count, round as spark_round
 
-from ml.feature_engineering import NUMERIC_FEATURES, RATING_THRESHOLD
+from ml.feature_engineering import (
+    GENRE_COL_PREFIX, MAX_RUNTIME_MINUTES, MIN_RUNTIME_MINUTES, NUMERIC_FEATURES, RATING_THRESHOLD,
+)
 
 OUTPUT_DIR = os.path.join("results", "ml_plots")
 
@@ -39,9 +41,10 @@ METRIC_LABELS = {
     "rmse": "RMSE (менше - краще)",
     "r2": "R² (більше - краще)",
     "accuracy": "Accuracy",
-    "weightedPrecision": "Precision (weighted)",
-    "weightedRecall": "Recall (weighted)",
-    "f1": "F1 (weighted)",
+    "precision_1": "Precision (клас 1)",
+    "recall_1": "Recall (клас 1)",
+    "f1_1": "F1 (клас 1)",
+    "auc_roc": "AUC-ROC",
 }
 
 
@@ -131,8 +134,8 @@ def _feature_names(df):
             return NUMERIC_FEATURES[idx] if idx < len(NUMERIC_FEATURES) else name
         if name.startswith("titleTypeVec_"):
             return "type: " + name[len("titleTypeVec_"):]
-        if name.startswith("primaryGenreVec_"):
-            return "genre: " + name[len("primaryGenreVec_"):]
+        if name.startswith(GENRE_COL_PREFIX):
+            return "genre: " + name[len(GENRE_COL_PREFIX):].replace("_", "-")
         return name
 
     return [pretty(n) for n in names]
@@ -165,7 +168,7 @@ def plot_rating_distribution(train_df, test_df):
     ax.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(
         lambda v, _: f"{v / 1000:.0f}K" if ymax >= 10_000 else f"{v:,.0f}"))
     _suptitle(fig, "Розподіл рейтингу у модельному датасеті",
-              f"{int(total):,} тайтлів (≥ 1000 голосів) · середній рейтинг {mean:.2f} · "
+              f"{int(total):,} тайтлів (≥ 1000 голосів, {MIN_RUNTIME_MINUTES}–{MAX_RUNTIME_MINUTES} хв) · середній рейтинг {mean:.2f} · "
               f"поріг класу «високий рейтинг» = {RATING_THRESHOLD}")
     fig.subplots_adjust(top=0.84)
     return _save(fig, "01_rating_distribution.png")
@@ -213,7 +216,7 @@ def plot_regression_metrics(results_train, results_test):
 
 def plot_classification_metrics(results_train, results_test):
     return _plot_train_test_dots(
-        results_train, results_test, ["accuracy", "weightedPrecision", "weightedRecall", "f1"],
+        results_train, results_test, ["accuracy", "precision_1", "recall_1", "f1_1", "auc_roc"],
         f"Класифікація is_high_rated (averageRating ≥ {RATING_THRESHOLD}): якість моделей",
         "Підписано значення на test. Довгий відрізок між точками = перенавчання",
         "03_classification_metrics.png",
@@ -388,7 +391,7 @@ def plot_feature_importance(reg_model, cls_model, feature_names, top_n=15):
         ax.set_title(title)
         ax.set_xlabel("Feature importance (сума = 1)")
     _suptitle(fig, f"Топ-{top_n} ознак, які найбільше впливають на прогноз",
-              "type: / genre: - one-hot категорії; числові ознаки стандартизовані")
+              "type: - one-hot тип тайтлу; genre: - multi-hot жанри (≥ 500 тайтлів у train); числові ознаки стандартизовані")
     fig.subplots_adjust(top=0.82, wspace=0.55)
     return _save(fig, "08_feature_importance.png")
 
@@ -405,15 +408,63 @@ def plot_linear_coefficients(lin_model, feature_names, top_n=15):
                matplotlib.patches.Patch(color=NEGATIVE_COLOR, label="знижує рейтинг")]
     ax.legend(handles=handles, loc="lower right")
     _suptitle(fig, f"LinearRegression: топ-{top_n} коефіцієнтів за модулем",
-              "Числові ознаки - на 1 стандартне відхилення; жанр/тип - відносно базової (відкинутої) категорії")
+              "Числові ознаки - на 1 стандартне відхилення; тип - відносно базової категорії; жанр - наявність vs відсутність")
     fig.subplots_adjust(top=0.84)
     return _save(fig, "09_linear_regression_coefficients.png")
 
 
+def plot_training_loss(lin_model, log_model):
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4.8))
+    for ax, (title, model, color) in zip(axes, [
+        ("LinearRegression (L-BFGS)", lin_model, MODEL_COLORS["LinearRegression"]),
+        ("LogisticRegression", log_model, MODEL_COLORS["LogisticRegression"]),
+    ]):
+        history = np.array(model.summary.objectiveHistory, dtype=float)
+        iters = np.arange(len(history))
+        ax.plot(iters, history, color=color, marker="o", markersize=3.5,
+                markeredgecolor=SURFACE, markeredgewidth=1)
+        ax.annotate(f"{history[-1]:.4f}", (iters[-1], history[-1]), xytext=(0, 8),
+                    textcoords="offset points", ha="right", fontsize=9, color=INK_PRIMARY)
+        params = f"regParam={model.getRegParam()}, elasticNet={model.getElasticNetParam()}"
+        ax.set_title(f"{title}\n{params} · {len(history) - 1} ітерацій")
+        ax.set_xlabel("Ітерація оптимізатора")
+        ax.set_ylabel("Значення цільової функції")
+    _suptitle(fig, "Збіжність навчання найкращих лінійних моделей",
+              "objectiveHistory з bestModel.summary: вихід на плато = оптимізатор збігся")
+    fig.subplots_adjust(top=0.74, wspace=0.25)
+    return _save(fig, "training_loss.png")
+
+
+def plot_depth_curve(depth_curves):
+    titles = {"regression": "DecisionTreeRegressor · RMSE (менше - краще)",
+              "classification": "DecisionTreeClassifier · Accuracy (більше - краще)"}
+    fig, axes = plt.subplots(1, len(depth_curves), figsize=(12, 4.8))
+    axes = np.atleast_1d(axes)
+    for ax, (task, curve) in zip(axes, depth_curves.items()):
+        depths = np.array(curve["depths"])
+        train, test = np.array(curve["train"]), np.array(curve["test"])
+        ax.plot(depths, train, color=TRAIN_COLOR, marker="o", markersize=5,
+                markeredgecolor=SURFACE, markeredgewidth=1.5, label="train")
+        ax.plot(depths, test, color=TEST_COLOR, marker="o", markersize=5,
+                markeredgecolor=SURFACE, markeredgewidth=1.5, label="test")
+        best = np.argmin(test) if curve["metric"] == "rmse" else np.argmax(test)
+        ax.axvline(depths[best], color=BASELINE, linewidth=1, zorder=0)
+        ax.annotate(f"найкраще на test: depth={depths[best]}\n{test[best]:.4f}", (depths[best], test[best]),
+                    xytext=(6, -26 if curve["metric"] == "accuracy" else 14),
+                    textcoords="offset points", fontsize=8, color=INK_SECONDARY)
+        ax.set_xticks(depths)
+        ax.set_xlabel("maxDepth")
+        ax.set_title(titles.get(task, task))
+        ax.legend(loc="best")
+    _suptitle(fig, "Недонавчання vs перенавчання DecisionTree",
+              "Зліва обидві криві погані - недонавчання; праворуч train покращується, а test ні - перенавчання")
+    fig.subplots_adjust(top=0.78, wspace=0.25)
+    return _save(fig, "depth_curve.png")
+
 
 def generate_all_plots(train_df, test_df, regression_models, classification_models,
                        regression_results, classification_results,
-                       regression_label_col, classification_label_col):
+                       regression_label_col, classification_label_col, depth_curves=None):
     _apply_style()
     print(f"\n=== Генерація графіків у {OUTPUT_DIR} ===")
 
@@ -439,3 +490,7 @@ def generate_all_plots(train_df, test_df, regression_models, classification_mode
     plot_feature_importance(regression_models["RandomForestRegressor"],
                             classification_models["RandomForestClassifier"], feature_names)
     plot_linear_coefficients(regression_models["LinearRegression"], feature_names)
+
+    plot_training_loss(regression_models["LinearRegression"], classification_models["LogisticRegression"])
+    if depth_curves:
+        plot_depth_curve(depth_curves)
