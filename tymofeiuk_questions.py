@@ -58,10 +58,12 @@ def t30_movies_longer_than_genre_avg():
         .filter(col("runtimeMinutes").isNotNull() & col("genres").isNotNull())
     
     movies_exploded = movies.withColumn("genre", explode(col("genres")))
-    
-    genre_avg = movies_exploded.groupBy("genre").agg(avg("runtimeMinutes").alias("genre_avg_runtime"))
-    
-    longer_movies = movies_exploded.join(genre_avg, "genre") \
+
+    # Window function замість groupBy + join: середня тривалість жанру додається до кожного рядка
+    genre_window = Window.partitionBy("genre")
+
+    longer_movies = movies_exploded \
+        .withColumn("genre_avg_runtime", avg("runtimeMinutes").over(genre_window)) \
         .filter(col("runtimeMinutes") > col("genre_avg_runtime")) \
         .select("primaryTitle", "genre", "runtimeMinutes", "genre_avg_runtime") \
         .limit(100)
