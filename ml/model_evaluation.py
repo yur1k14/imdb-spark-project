@@ -35,7 +35,7 @@ def _classification_evaluators(label_col):
         "recall_1": by_label("recallByLabel"),
         "f1_1": by_label("fMeasureByLabel"),
         "auc_roc": BinaryClassificationEvaluator(
-            labelCol=label_col, rawPredictionCol="rawPrediction", metricName="areaUnderROC"
+            labelCol=label_col, rawPredictionCol="probability", metricName="areaUnderROC"
         ),
     }
 
@@ -63,7 +63,7 @@ def regression_cv_evaluator(label_col):
 
 def classification_cv_evaluator(label_col):
     return BinaryClassificationEvaluator(
-        labelCol=label_col, rawPredictionCol="rawPrediction", metricName="areaUnderROC"
+        labelCol=label_col, rawPredictionCol="probability", metricName="areaUnderROC"
     )
 
 
